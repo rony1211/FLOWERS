@@ -255,9 +255,69 @@ function buildScene() {
 }
 buildScene();
 
+function addButterfly(ptsArr, hairArr, pal, scale = 1) {
+  const wingR = th => th >= 0.02
+    ? 0.31 * Math.pow(Math.sin(Math.PI * clamp((th - 0.02) / 1.24, 0, 1)), 0.58) * (0.85 + 0.28 * Math.sin(th * 2.2))
+    : 0.23 * Math.pow(Math.sin(Math.PI * clamp((-th + 0.02) / 1.32, 0, 1)), 0.65) * (0.86 + 0.16 * Math.sin(th * 7.5));
+  for (let side of [-1, 1]) {
+    for (let i = 0; i < 4800; i++) {
+      const th = rnd(-1.26, 1.22), rm = wingR(th);
+      if (rm < 0.015) continue;
+      const u = Math.pow(rand(), 0.52), r = (0.024 + u * rm) * scale;
+      const ca = Math.cos(th), sa = Math.sin(th);
+      const x = side * r * ca, y = (r * sa + 0.05 * scale * (th > 0 ? u : -u * 0.4));
+      const z = (0.02 * Math.sin(u * Math.PI) + 0.008 * Math.sin(th * 5)) * scale;
+      const vein = Math.pow(Math.abs(Math.sin(th * 6.5)), 14) * smooth(0.15, 0.9, u);
+      let c = mix3(pal.inner, pal.mid, smooth(0.12, 0.72, u));
+      c = mix3(c, pal.edge, smooth(0.70, 0.96, u));
+      c = mix3(c, pal.vein, vein * 0.78);
+      if (u > 0.85 && Math.sin(th * 11) > 0.55) c = mix3(c, pal.spot, 0.9);
+      const sh = (0.82 + 0.35 * rand()) * (rand() < 0.05 ? 1.45 : 1);
+      put(ptsArr, [x, y, z], c.map(v => Math.min(1, v * sh)), [0, 0, 0], rand(), 0);
+      if (i % 13 === 0) {
+        const d = norm([side * ca + rnd(-0.3, 0.3), sa + rnd(-0.3, 0.3), rnd(-0.2, 0.35)]).map(v => v * 0.028 * scale);
+        const seed = rand();
+        put(hairArr, [x, y, z], pal.hair0, d, seed, 0);
+        put(hairArr, [x, y, z], pal.hair1, d, seed, 1);
+      }
+    }
+  }
+  // Thorax, abdomen, head, and antennae
+  for (let i = 0; i < 900; i++) {
+    const s = rnd(-1, 1), rad = 0.015 * scale * Math.sqrt(Math.max(0, 1 - s * s * 0.85));
+    const th = rnd(0, TAU), x = rad * Math.cos(th), y = s * 0.14 * scale, z = rad * Math.sin(th) * 0.8;
+    const c = mix3(pal.vein, pal.mid, 0.25 * (1 - Math.abs(s)));
+    put(ptsArr, [x, y, z], c, [0, 0, 0], rand(), 0);
+  }
+  for (let side of [-1, 1]) {
+    for (let i = 0; i < 160; i++) {
+      const t = i / 160;
+      const x = side * (0.008 + 0.045 * t * t) * scale;
+      const y = (0.14 + 0.11 * t) * scale;
+      const z = (0.015 + 0.03 * Math.sin(t * 2.2)) * scale;
+      put(ptsArr, [x, y, z], pal.spot, [0, 0, 0], rand(), 0);
+    }
+  }
+}
+
+const BFLIES = [
+  {
+    pts: [], hair: [], scale: 1.05, speed: 0.42, flapHz: 3.1, phase: 0.0,
+    pal: { inner: [0.22, 0.05, 0.14], mid: [0.98, 0.62, 0.24], edge: [0.38, 0.03, 0.12], vein: [0.10, 0.02, 0.06], spot: [1.0, 0.94, 0.86], hair0: [1.0, 0.82, 0.72], hair1: [1.0, 0.97, 0.92] },
+    pos: t => [0.78 * Math.sin(t * 0.85) + 0.22 * Math.cos(t * 1.9), 0.72 * Math.sin(t * 1.25 + 0.6) - 0.05, 0.62 + 0.34 * Math.cos(t * 0.95)],
+  },
+  {
+    pts: [], hair: [], scale: 0.72, speed: 0.56, flapHz: 3.9, phase: 2.1,
+    pal: { inner: [0.08, 0.12, 0.28], mid: [0.46, 0.86, 0.96], edge: [0.78, 0.32, 0.62], vein: [0.08, 0.04, 0.14], spot: [0.98, 0.96, 1.0], hair0: [0.80, 0.94, 1.0], hair1: [1.0, 0.95, 0.98] },
+    pos: t => [-0.62 * Math.cos(t * 0.92 + 1.1) + 0.18, 0.55 * Math.sin(t * 1.48 + 2.0) + 0.42, 0.52 + 0.28 * Math.sin(t * 1.12)],
+  },
+];
+for (const b of BFLIES) addButterfly(b.pts, b.hair, b.pal, b.scale);
+
 const VS = `
 attribute vec3 aPos, aCol, aVec; attribute vec2 aSF;
-uniform mat3 uR; uniform float uT, uF, uAsp, uPs, uAlpha, uBias, uHair;
+uniform mat3 uR, uBflyR; uniform vec3 uBflyPos;
+uniform float uT, uF, uAsp, uPs, uAlpha, uBias, uHair, uBfly, uFlap;
 varying vec4 vC;
 vec3 flow(vec3 p, float t){
   return vec3(
@@ -267,12 +327,23 @@ vec3 flow(vec3 p, float t){
 }
 void main(){
   float s = aSF.x, tip = aSF.y;
-  vec3 p = aPos;
-  p += 0.045 * flow(p, uT);                                   // slow breathing wobble
-  p += 0.012 * flow(p*3.7 + 4.0, uT*1.9);                     // finer ripple over the surface
-  p += 0.0035 * vec3(sin(uT*2.3 + s*90.0), cos(uT*2.9 + s*70.0), sin(uT*1.7 + s*50.0));  // grain shimmer
-  vec3 hv = aVec * uHair * (0.7 + 0.5*sin(uT*1.4 + s*40.0));
-  hv += length(aVec) * 0.4 * vec3(sin(uT*2.1 + s*61.0), cos(uT*1.7 + s*47.0), sin(uT*1.3 + s*29.0));
+  vec3 p = aPos, hvBase = aVec;
+  if (uBfly > 0.5) {
+    float side = p.x < 0.0 ? -1.0 : 1.0;
+    float ang = side * uFlap * smoothstep(0.012, 0.045, abs(p.x));
+    float c = cos(ang), sn = sin(ang);
+    p = vec3(p.x*c - p.z*sn, p.y, p.x*sn + p.z*c);
+    hvBase = vec3(hvBase.x*c - hvBase.z*sn, hvBase.y, hvBase.x*sn + hvBase.z*c);
+    p += 0.004 * vec3(sin(uT*4.1 + s*90.0), cos(uT*3.7 + s*70.0), sin(uT*3.1 + s*50.0));
+    p = uBflyR * p + uBflyPos;
+    hvBase = uBflyR * hvBase;
+  } else {
+    p += 0.045 * flow(p, uT);                                   // slow breathing wobble
+    p += 0.012 * flow(p*3.7 + 4.0, uT*1.9);                     // finer ripple over the surface
+    p += 0.0035 * vec3(sin(uT*2.3 + s*90.0), cos(uT*2.9 + s*70.0), sin(uT*1.7 + s*50.0));  // grain shimmer
+  }
+  vec3 hv = hvBase * uHair * (0.7 + 0.5*sin(uT*1.4 + s*40.0));
+  hv += length(hvBase) * 0.4 * vec3(sin(uT*2.1 + s*61.0), cos(uT*1.7 + s*47.0), sin(uT*1.3 + s*29.0));
   p += tip * hv;
   vec3 q = uR * p;
   float w = 6.0 - q.z;
@@ -286,10 +357,13 @@ const prog = gl.createProgram();
 gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
 gl.linkProgram(prog); gl.useProgram(prog);
 const loc = {}; for (const n of ['aPos', 'aCol', 'aVec', 'aSF']) loc[n] = gl.getAttribLocation(prog, n);
-const U = {}; for (const n of ['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair']) U[n] = gl.getUniformLocation(prog, n);
+const U = {}; for (const n of ['uR', 'uBflyR', 'uBflyPos', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair', 'uBfly', 'uFlap']) U[n] = gl.getUniformLocation(prog, n);
 
 function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return { b, n: arr.length / 11 }; }
-const B = { pts: buf(PTS), hair: buf(HAIR), conn: buf(CONN) };
+const B = {
+  pts: buf(PTS), hair: buf(HAIR), conn: buf(CONN),
+  bfly: BFLIES.map(b => ({ pts: buf(b.pts), hair: buf(b.hair), def: b })),
+};
 function bind(o) {
   gl.bindBuffer(gl.ARRAY_BUFFER, o.b); const S = 44;
   gl.enableVertexAttribArray(loc.aPos); gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, S, 0);
@@ -329,14 +403,47 @@ function frameLoop(now) {
   gl.uniform1f(U.uHair, 1.0 + 0.45 * Math.sin(t * 0.55));
 
   gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.uniform1f(U.uBfly, 0); gl.uniform1f(U.uFlap, 0);
   gl.uniform1f(U.uAlpha, 1); gl.uniform1f(U.uBias, 0);
   bind(B.pts); gl.drawArrays(gl.POINTS, 0, B.pts.n);
 
+  const bStates = B.bfly.map(({ pts, hair, def }) => {
+    const bt = t * def.speed + def.phase;
+    const p0 = def.pos(bt), p1 = def.pos(bt + 0.03), pPrev = def.pos(bt - 0.03);
+    const flapPh = t * def.flapHz * TAU + def.phase;
+    const flap = 0.72 * Math.sin(flapPh) + 0.16 * Math.sin(flapPh * 2) + 0.12;
+    p0[1] -= flap * 0.015; // subtle bob synced to wingbeat
+    const fwd = norm([p1[0] - pPrev[0], p1[1] - pPrev[1], p1[2] - pPrev[2]]);
+    let right = cross(fwd, [0, 0.25, 1]);
+    if (Math.hypot(...right) < 1e-3) right = [1, 0, 0];
+    right = norm(right);
+    const up = cross(right, fwd);
+    const bR = [right[0], right[1], right[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2]];
+    return { pts, hair, p0, bR, flap };
+  });
+
+  gl.uniform1f(U.uBfly, 1);
+  for (const s of bStates) {
+    gl.uniformMatrix3fv(U.uBflyR, false, s.bR);
+    gl.uniform3fv(U.uBflyPos, s.p0);
+    gl.uniform1f(U.uFlap, s.flap);
+    bind(s.pts); gl.drawArrays(gl.POINTS, 0, s.pts.n);
+  }
+
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.uniform1f(U.uBfly, 0); gl.uniform1f(U.uFlap, 0);
   gl.uniform1f(U.uAlpha, 0.2);
   bind(B.conn); gl.drawArrays(gl.LINES, 0, B.conn.n);
   gl.uniform1f(U.uAlpha, 0.7); gl.uniform1f(U.uBias, 0.004);
   bind(B.hair); gl.drawArrays(gl.LINES, 0, B.hair.n);
+
+  gl.uniform1f(U.uBfly, 1); gl.uniform1f(U.uAlpha, 0.65); gl.uniform1f(U.uBias, 0.004);
+  for (const s of bStates) {
+    gl.uniformMatrix3fv(U.uBflyR, false, s.bR);
+    gl.uniform3fv(U.uBflyPos, s.p0);
+    gl.uniform1f(U.uFlap, s.flap);
+    bind(s.hair); gl.drawArrays(gl.LINES, 0, s.hair.n);
+  }
   requestAnimationFrame(frameLoop);
 }
 requestAnimationFrame(frameLoop);
